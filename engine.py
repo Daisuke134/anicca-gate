@@ -21,7 +21,7 @@ class OasisEngine(Engine):
         raise RuntimeError("runner failed: "+p.stderr[-300:])
     def evaluate(self,drafts,audience):
         seeds=range(1,audience["seeds"]+1)
-        with cf.ThreadPoolExecutor(len(seeds)) as ex: runs=list(ex.map(lambda s:self._one(drafts,audience,s),seeds))
+        with cf.ThreadPoolExecutor(int(os.environ.get('GATE_PARALLEL',len(seeds)))) as ex: runs=list(ex.map(lambda s:self._one(drafts,audience,s),seeds))
         return runs
 def judge(drafts,runs):
     """Gate rule (proposal v1). score = likes + comments - 3*dislikes, summed over seeds.
