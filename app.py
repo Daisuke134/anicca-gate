@@ -1,7 +1,7 @@
 import json,threading,uuid,os,datetime,base64,hmac
 from http.server import BaseHTTPRequestHandler,ThreadingHTTPServer
 import engine
-ENGINE=engine.OasisEngine()  # swap point: ENGINE=ManagerEngine()
+ENGINE=engine.OasisEngine() if os.environ.get('GATE_ENGINE')=='oasis' else engine.LiteEngine()  # swap point: ENGINE=ManagerEngine()
 JOBS={}
 if os.path.exists("/tmp/gate-last.json"): JOBS["last"]=json.load(open("/tmp/gate-last.json"))
 PAGE=open(os.path.join(os.path.dirname(os.path.abspath(__file__)),"index.html"),encoding="utf-8").read()
