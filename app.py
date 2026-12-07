@@ -32,9 +32,9 @@ class H(BaseHTTPRequestHandler):
         if not authed(self): return self._deny()
         if self.path!="/api/run": return self._j({"error":"nf"},404)
         d=json.loads(self.rfile.read(int(self.headers["Content-Length"])))
-        drafts=[x.strip() for x in d["drafts"] if x.strip()][:8]
+        drafts=[x.strip() for x in d["drafts"] if x.strip()][:int(os.environ.get("GATE_MAX_DRAFTS","8"))]
         if len(drafts)<2: return self._j({"error":"need 2+ drafts"},400)
-        a=d["audience"]; aud={"segments":[s for s in a["segments"] if s.strip()] or engine.DEFAULT_SEGMENTS,"n":min(int(a["n"]),60),"rounds":min(int(a["rounds"]),4),"seeds":min(int(a["seeds"]),3)}
+        a=d["audience"]; aud={"segments":[s for s in a["segments"] if s.strip()] or engine.DEFAULT_SEGMENTS,"n":min(int(a["n"]),int(os.environ.get("GATE_MAX_N","60"))),"rounds":min(int(a["rounds"]),int(os.environ.get("GATE_MAX_ROUNDS","4"))),"seeds":min(int(a["seeds"]),int(os.environ.get("GATE_MAX_SEEDS","3")))}
         jid=uuid.uuid4().hex[:8];JOBS[jid]={"status":"running"}
         threading.Thread(target=run,args=(jid,drafts,aud),daemon=True).start();self._j({"job":jid})
     def log_message(self,*a): pass
