@@ -19,6 +19,8 @@ def authed(h):
     except Exception: return False
     return hmac.compare_digest(p,pw)
 class H(BaseHTTPRequestHandler):
+    def end_headers(self):
+        self.send_header("X-Robots-Tag","noindex, nofollow"); BaseHTTPRequestHandler.end_headers(self)
     @staticmethod
     def _strip(p):
         if p=="/simulate" or p.startswith("/simulate/") or p.startswith("/simulate?"): p=p[9:] or "/"
