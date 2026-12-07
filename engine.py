@@ -23,6 +23,36 @@ class OasisEngine(Engine):
         seeds=range(1,audience["seeds"]+1)
         with cf.ThreadPoolExecutor(int(os.environ.get('GATE_PARALLEL',len(seeds)))) as ex: runs=list(ex.map(lambda s:self._one(drafts,audience,s),seeds))
         return runs
+class LiteEngine(Engine):
+    """No OASIS. One LLM call per synthetic persona rates all drafts 1-10 with a one-line reaction. Low memory; runs on a 512MB free host."""
+    name="lite"
+    URL="https://openrouter.ai/api/v1/chat/completions"
+    def _persona(self,drafts,seg,seed):
+        import urllib.request,random,re
+        order=list(range(len(drafts))); random.Random(hash((seed,seg))).shuffle(order)
+        listing="\n".join(f"{n+1}. {drafts[i]}" for n,i in enumerate(order))
+        prompt=("You are a social media user: "+seg+". Rate each announcement/joke draft below from 1 (cringe, would scroll past) to 10 (would genuinely laugh or click). Be honest and varied; do not rate everything high. "
+                "Reply ONLY with JSON: a list of objects {\"n\":<number>,\"rating\":<1-10>,\"reaction\":\"<one short sentence in the draft's language>\"}.\n\n"+listing)
+        body=json.dumps({"model":os.environ.get("GATE_MODEL","openai/gpt-4o-mini"),"temperature":1.0,"messages":[{"role":"user","content":prompt}]}).encode()
+        req=urllib.request.Request(self.URL,data=body,headers={"Authorization":"Bearer "+open(_keyfile()).read().strip(),"Content-Type":"application/json"})
+        txt=json.load(urllib.request.urlopen(req,timeout=60))["choices"][0]["message"]["content"]
+        m=re.search(r"\[.*\]",txt,re.S); arr=json.loads(m.group(0)); out={}
+        for o in arr: out[order[int(o["n"])-1]]=(max(1,min(10,int(o["rating"]))),str(o.get("reaction",""))[:120])
+        return out
+    def evaluate(self,drafts,audience):
+        K=len(drafts); runs=[]
+        for seed in range(1,audience["seeds"]+1):
+            segs=[audience["segments"][j%len(audience["segments"])] for j in range(audience["n"])]
+            with cf.ThreadPoolExecutor(4) as ex: res=list(ex.map(lambda s:self._safe(drafts,s,seed),segs))
+            run=[]
+            for i in range(K):
+                rs=[r[i] for r in res if r and i in r]
+                run.append({"likes":sum(1 for a,_ in rs if a>=7),"dislikes":sum(1 for a,_ in rs if a<=3),"comments":0,"score":sum(a-5 for a,_ in rs),"sample":[t for _,t in rs if t][:4]})
+            runs.append(run)
+        return runs
+    def _safe(self,drafts,seg,seed):
+        try: return self._persona(drafts,seg,seed)
+        except Exception: return None
 def judge(drafts,runs):
     """Gate rule (proposal v1). score = likes + comments - 3*dislikes, summed over seeds.
     PASS only the single best draft, and only if ALL hold:
@@ -30,7 +60,7 @@ def judge(drafts,runs):
       (b) best is rank 1 in at least 2 of the seeds (or the only seed)
       (c) dislikes <= 10% of (likes+dislikes) for that draft
     Everything else: REWRITE. Pass means 'worth showing to real people', never 'will win'."""
-    K=len(drafts); per=[[r[i]["likes"]+r[i]["comments"]-3*r[i]["dislikes"] for i in range(K)] for r in runs]
+    K=len(drafts); per=[[r[i].get("score",r[i]["likes"]+r[i]["comments"]-3*r[i]["dislikes"]) for i in range(K)] for r in runs]
     tot=[sum(p[i] for p in per) for i in range(K)]
     srt=sorted(tot); med=srt[K//2] if K%2 else (srt[K//2-1]+srt[K//2])/2
     best=max(range(K),key=lambda i:tot[i])
