@@ -19,16 +19,22 @@ def authed(h):
     except Exception: return False
     return hmac.compare_digest(p,pw)
 class H(BaseHTTPRequestHandler):
+    @staticmethod
+    def _strip(p):
+        if p=="/simulate" or p.startswith("/simulate/") or p.startswith("/simulate?"): p=p[9:] or "/"
+        return p if p.startswith("/") else "/"+p
     def _deny(self):
         self.send_response(401);self.send_header("WWW-Authenticate",'Basic realm="gate"');self.end_headers()
     def _j(self,o,c=200):
         b=json.dumps(o,ensure_ascii=False).encode();self.send_response(c);self.send_header("Content-Type","application/json; charset=utf-8");self.end_headers();self.wfile.write(b)
     def do_GET(self):
+        self.path=self._strip(self.path)
         if not authed(self): return self._deny()
         if self.path.startswith("/api/job/"): return self._j(JOBS.get(self.path.split("/")[-1],{"status":"unknown"}))
         if self.path=="/api/defaults": return self._j({"segments":engine.DEFAULT_SEGMENTS})
         b=PAGE.encode();self.send_response(200);self.send_header("Content-Type","text/html; charset=utf-8");self.end_headers();self.wfile.write(b)
     def do_POST(self):
+        self.path=self._strip(self.path)
         if not authed(self): return self._deny()
         if self.path!="/api/run": return self._j({"error":"nf"},404)
         d=json.loads(self.rfile.read(int(self.headers["Content-Length"])))
