@@ -10,6 +10,10 @@ def run(jid,drafts,aud):
         runs=ENGINE.evaluate(drafts,aud); r=engine.judge(drafts,runs); r["engine"]=ENGINE.name
         r["warning"]=True; JOBS[jid]={"status":"done","result":r}; JOBS["last"]={"status":"done","result":r}; open("/tmp/gate-last.json","w").write(json.dumps(JOBS["last"],ensure_ascii=False))
     except Exception as e: JOBS[jid]={"status":"error","error":str(e)[:300]}
+    finally:
+        SEM.release()
+        while len(JOBS)>100: JOBS.pop(next(iter(JOBS)))
+SEM=threading.BoundedSemaphore(2)
 def authed(h):
     pw=os.environ.get("GATE_PASSWORD","")
     if not pw: return False  # fail closed: no password configured = no access
@@ -39,10 +43,14 @@ class H(BaseHTTPRequestHandler):
         self.path=self._strip(self.path)
         if not authed(self): return self._deny()
         if self.path!="/api/run": return self._j({"error":"nf"},404)
-        d=json.loads(self.rfile.read(int(self.headers["Content-Length"])))
-        drafts=[x.strip() for x in d["drafts"] if x.strip()][:int(os.environ.get("GATE_MAX_DRAFTS","8"))]
+        try: ln=int(self.headers.get("Content-Length",""))
+        except ValueError: return self._j({"error":"length required"},411)
+        if ln<=0 or ln>65536: return self._j({"error":"bad size"},413)
+        d=json.loads(self.rfile.read(ln))
+        drafts=[x.strip()[:500] for x in d["drafts"] if x.strip()][:int(os.environ.get("GATE_MAX_DRAFTS","8"))]
         if len(drafts)<2: return self._j({"error":"need 2+ drafts"},400)
-        a=d["audience"]; aud={"segments":[s for s in a["segments"] if s.strip()] or engine.DEFAULT_SEGMENTS,"n":min(int(a["n"]),int(os.environ.get("GATE_MAX_N","60"))),"rounds":min(int(a["rounds"]),int(os.environ.get("GATE_MAX_ROUNDS","4"))),"seeds":min(int(a["seeds"]),int(os.environ.get("GATE_MAX_SEEDS","3")))}
+        a=d["audience"]; aud={"segments":[s for s in a["segments"] if s.strip()] or engine.DEFAULT_SEGMENTS,"n":max(1,min(int(a["n"]),int(os.environ.get("GATE_MAX_N","60")))),"rounds":max(1,min(int(a["rounds"]),int(os.environ.get("GATE_MAX_ROUNDS","4")))),"seeds":max(1,min(int(a["seeds"]),int(os.environ.get("GATE_MAX_SEEDS","3"))))}
+        if not SEM.acquire(blocking=False): return self._j({"error":"busy, try again later"},429)
         jid=uuid.uuid4().hex[:8];JOBS[jid]={"status":"running"}
         threading.Thread(target=run,args=(jid,drafts,aud),daemon=True).start();self._j({"job":jid})
     def log_message(self,*a): pass
