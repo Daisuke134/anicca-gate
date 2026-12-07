@@ -1,2 +1,1 @@
-camel-ai
-camel-oasis
+# lite engine uses the standard library only. For the OASIS engine: pip install camel-ai camel-oasis and set GATE_ENGINE=oasis
