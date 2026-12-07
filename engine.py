@@ -6,7 +6,11 @@ DEFAULT_SEGMENTS=["a stressed office worker in Tokyo","a college student","a new
 def _keyfile():
     """Key comes from env GATE_KEYFILE (path) or OPENROUTER_API_KEY (hosting secret, written to a 0600 temp file, never logged)."""
     if os.environ.get("GATE_KEYFILE"): return os.environ["GATE_KEYFILE"]
-    p="/tmp/.gate-key"; fd=os.open(p,os.O_WRONLY|os.O_CREAT|os.O_TRUNC,0o600); os.write(fd,os.environ["OPENROUTER_API_KEY"].encode()); os.close(fd); return p
+    fd,p=tempfile.mkstemp(prefix=".gate-key-"); os.write(fd,os.environ["OPENROUTER_API_KEY"].encode()); os.close(fd); return p
+def _api_key():
+    """Key kept in memory for the lite engine: no file is written."""
+    if os.environ.get("OPENROUTER_API_KEY"): return os.environ["OPENROUTER_API_KEY"].strip()
+    return open(os.environ["GATE_KEYFILE"]).read().strip()
 class Engine:
     name="base"
     def evaluate(self,drafts,audience): raise NotImplementedError
@@ -34,16 +38,20 @@ class LiteEngine(Engine):
         prompt=("You are a social media user: "+seg+". Rate each announcement/joke draft below from 1 (cringe, would scroll past) to 10 (would genuinely laugh or click). Be honest and varied; do not rate everything high. "
                 "Reply ONLY with JSON: a list of objects {\"n\":<number>,\"rating\":<1-10>,\"reaction\":\"<one short sentence in the draft's language>\"}.\n\n"+listing)
         body=json.dumps({"model":os.environ.get("GATE_MODEL","openai/gpt-4o-mini"),"temperature":1.0,"messages":[{"role":"user","content":prompt}]}).encode()
-        req=urllib.request.Request(self.URL,data=body,headers={"Authorization":"Bearer "+open(_keyfile()).read().strip(),"Content-Type":"application/json"})
+        req=urllib.request.Request(self.URL,data=body,headers={"Authorization":"Bearer "+_api_key(),"Content-Type":"application/json"})
         txt=json.load(urllib.request.urlopen(req,timeout=60))["choices"][0]["message"]["content"]
         m=re.search(r"\[.*\]",txt,re.S); arr=json.loads(m.group(0)); out={}
-        for o in arr: out[order[int(o["n"])-1]]=(max(1,min(10,int(o["rating"]))),str(o.get("reaction",""))[:120])
+        for o in arr:
+            k=int(o["n"])
+            if not 1<=k<=len(order) or order[k-1] in out: raise ValueError("bad index")
+            out[order[k-1]]=(max(1,min(10,int(o["rating"]))),str(o.get("reaction",""))[:120])
         return out
     def evaluate(self,drafts,audience):
         K=len(drafts); runs=[]
         for seed in range(1,audience["seeds"]+1):
             segs=[audience["segments"][j%len(audience["segments"])] for j in range(audience["n"])]
             with cf.ThreadPoolExecutor(4) as ex: res=list(ex.map(lambda s:self._safe(drafts,s,seed),segs))
+            if sum(1 for r in res if r)<0.8*len(res): raise RuntimeError("too many persona calls failed; no result")
             run=[]
             for i in range(K):
                 rs=[r[i] for r in res if r and i in r]
@@ -66,7 +74,7 @@ def judge(drafts,runs):
     best=max(range(K),key=lambda i:tot[i])
     wins=sum(1 for p in per if max(range(K),key=lambda i:p[i])==best)
     lk=sum(r[best]["likes"] for r in runs); dl=sum(r[best]["dislikes"] for r in runs)
-    a=tot[best]>=1.2*med; b=wins>=min(2,len(runs)); c=(dl/(lk+dl)<=0.10) if lk+dl else True
+    a=tot[best]>0 and tot[best]>=med+0.2*abs(med); b=wins>=min(2,len(runs)); c=(lk+dl>0 and dl/(lk+dl)<=0.10)
     out=[]
     for i,t in enumerate(drafts):
         out.append({"text":t,"score":tot[i],"likes":sum(r[i]["likes"] for r in runs),"dislikes":sum(r[i]["dislikes"] for r in runs),"comments":sum(r[i]["comments"] for r in runs),
